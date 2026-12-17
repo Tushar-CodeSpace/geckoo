@@ -11,6 +11,6 @@
 geckoo-snapshot-*.json
 
 # Local environment & private configs
-config.yml
+/config.yml
 .env
 .env.local

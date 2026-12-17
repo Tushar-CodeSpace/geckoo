@@ -1,0 +1,68 @@
+# geckoo system configuration (/etc/geckoo/config.yml)
+# Used by both the always-on systemd service (geckoo.service) and the `geckoo` TUI.
+# Reload config without dropping monitoring: sudo systemctl reload geckoo
+
+poll_interval_seconds: 15
+max_concurrency: 16
+
+storage:
+  enabled: true
+  path: "/var/lib/geckoo/geckoo.db"
+  retention_days: 30
+
+# Local machine monitoring (/proc, statfs, Linux hwmon/thermal_zone sensors)
+host:
+  enabled: true
+  name: "localhost"
+  collect_cpu: true
+  collect_memory: true
+  collect_disk: true
+  disk_mount: "/"
+  thresholds:
+    cpu_load_warn: 4.0
+    cpu_load_crit: 8.0
+    mem_pct_warn: 85.0
+    mem_pct_crit: 95.0
+    disk_pct_warn: 80.0
+    disk_pct_crit: 92.0
+
+# Add remote targets below (SSH, HTTP/TLS, TCP, ICMP, SNMP):
+targets: []
+#  - name: "api-prod"
+#    type: "http"
+#    timeout_seconds: 5
+#    http:
+#      url: "https://api.example.com/health"
+#      expected_statuses: [200]
+#      check_tls: true
+#    thresholds:
+#      latency_ms_warn: 300
+#      latency_ms_crit: 1000
+#      tls_expiry_warn_days: 14
+#      tls_expiry_crit_days: 3
+#
+#  - name: "edge-server"
+#    type: "ssh"
+#    timeout_seconds: 6
+#    ssh:
+#      host: "10.0.1.10"
+#      port: 22
+#      user: "monitor"
+#      key_path: "/root/.ssh/id_ed25519"
+#      disk_mount: "/"
+#
+#  - name: "postgres-db"
+#    type: "tcp"
+#    timeout_seconds: 3
+#    tcp:
+#      host: "127.0.0.1"
+#      port: 5432
+
+alerts:
+  cooldown_seconds: 300
+  notify_on_recovery: true
+  # webhooks:
+  #   - name: "ops-slack"
+  #     type: "slack"
+  #     url: "${SLACK_WEBHOOK_URL}"
+  #     min_severity: "warning"
