@@ -17,9 +17,12 @@ import (
 	"github.com/Tushar-CodeSpace/geckoo/internal/alert"
 	"github.com/Tushar-CodeSpace/geckoo/internal/collector"
 	"github.com/Tushar-CodeSpace/geckoo/internal/config"
+	"github.com/Tushar-CodeSpace/geckoo/internal/daemon"
 	"github.com/Tushar-CodeSpace/geckoo/internal/storage"
 	"github.com/Tushar-CodeSpace/geckoo/internal/tui"
 )
+
+const systemConfigPath = "/etc/geckoo/config.yml"
 
 var (
 	version = "0.1.0"
@@ -28,8 +31,11 @@ var (
 
 func main() {
 	var (
-		cfgPath       = flag.String("config", "config.yml", "Path to YAML configuration file")
+		cfgPath       = flag.String("config", "config.yml", "Path to YAML configuration file (checks ./config.yml then /etc/geckoo/config.yml)")
 		once          = flag.Bool("once", false, "Run a single check cycle, print results, and exit")
+		daemonMode    = flag.Bool("daemon", false, "Run continuously in background with SQLite persistence and Unix socket API")
+		socketPath    = flag.String("socket", daemon.ResolveSocketPath(), "Unix socket path for daemon/TUI communication")
+		standalone    = flag.Bool("standalone", false, "Run collectors directly in-process instead of attaching to a running daemon")
 		noTUI         = flag.Bool("no-tui", false, "Disable interactive TUI and stream check logs to stdout")
 		jsonOut       = flag.Bool("json", false, "Output results as JSON (for --once, --no-tui, --history, --alerts)")
 		history       = flag.Bool("history", false, "Show recent check logs from SQLite and exit")
@@ -53,10 +59,16 @@ func main() {
 		return
 	}
 
-	cfg, err := config.Load(*cfgPath)
+	resolvedCfgPath := *cfgPath
+	if !configFlagSet {
+		resolvedCfgPath = resolveDefaultConfigPath(*cfgPath, systemConfigPath)
+	}
+
+	cfg, err := config.Load(resolvedCfgPath)
 	if err != nil {
 		if !configFlagSet && errors.Is(err, os.ErrNotExist) && !*validateOnly {
 			cfg = config.DefaultConfig()
+			resolvedCfgPath = ""
 		} else {
 			log.Fatalf("[geckoo] config error: %v", err)
 		}
@@ -64,49 +76,82 @@ func main() {
 
 	if *validateOnly {
 		fmt.Printf("Configuration %q is valid (%d target(s), local host enabled=%v).\n",
-			*cfgPath, len(cfg.Targets), cfg.Host.IsEnabled())
+			resolvedCfgPath, len(cfg.Targets), cfg.Host.IsEnabled())
 		return
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	var daemonCli *daemon.Client
+	if !*daemonMode && !*standalone && !*once {
+		if cli, cerr := daemon.Connect(ctx, *socketPath); cerr == nil {
+			daemonCli = cli
+		}
+	}
+
 	var store *storage.Store
-	if cfg.Storage.IsEnabled() {
+	if cfg.Storage.IsEnabled() && daemonCli == nil {
 		store, err = storage.Open(cfg.Storage.Path)
 		if err != nil {
-			log.Fatalf("[geckoo] sqlite open error: %v", err)
-		}
-		defer store.Close()
-
-		if _, err := store.Prune(ctx, cfg.Storage.RetentionDays); err != nil {
-			log.Printf("[geckoo] warning: prune failed: %v", err)
+			if *daemonMode || *history || *alertsFlag {
+				log.Fatalf("[geckoo] sqlite open error: %v", err)
+			}
+			// Non-root TUI/once fallback when /var/lib/geckoo is owned by daemon user
+			log.Printf("[geckoo] warning: sqlite unavailable (%v); continuing without local db writes", err)
+			store = nil
+		} else {
+			defer store.Close()
+			if _, err := store.Prune(ctx, cfg.Storage.RetentionDays); err != nil {
+				log.Printf("[geckoo] warning: prune failed: %v", err)
+			}
 		}
 	}
 
 	if *history {
-		if store == nil {
+		if store == nil && daemonCli == nil {
 			log.Fatal("[geckoo] storage is disabled in config; cannot read history")
 		}
-		if err := printHistory(ctx, store, *historyTarget, *limit, *jsonOut); err != nil {
+		if err := printHistory(ctx, store, daemonCli, *historyTarget, *limit, *jsonOut); err != nil {
 			log.Fatalf("[geckoo] read history: %v", err)
 		}
 		return
 	}
 
 	if *alertsFlag {
-		if store == nil {
+		if store == nil && daemonCli == nil {
 			log.Fatal("[geckoo] storage is disabled in config; cannot read alerts")
 		}
-		if err := printAlerts(ctx, store, *limit, *jsonOut); err != nil {
+		if err := printAlerts(ctx, store, daemonCli, *limit, *jsonOut); err != nil {
 			log.Fatalf("[geckoo] read alerts: %v", err)
 		}
 		return
 	}
 
-	runner := collector.NewRunner(cfg)
-	defer runner.Close()
-	alertEng := alert.NewEngine(cfg, nil)
+	if *daemonMode {
+		runner := collector.NewRunner(cfg)
+		defer runner.Close()
+		alertEng := alert.NewEngine(cfg, nil)
+		reloadCh := make(chan os.Signal, 1)
+		signal.Notify(reloadCh, syscall.SIGHUP)
+		defer signal.Stop(reloadCh)
+
+		log.Printf("[geckoo-daemon] started | config=%s | targets=%d | socket=%s",
+			resolvedCfgPath, len(runner.Jobs()), *socketPath)
+		srv := daemon.NewServer(cfg, resolvedCfgPath, *socketPath, runner, alertEng, store)
+		if err := srv.Run(ctx, reloadCh); err != nil {
+			log.Fatalf("[geckoo-daemon] error: %v", err)
+		}
+		return
+	}
+
+	var runner *collector.Runner
+	var alertEng *alert.Engine
+	if daemonCli == nil {
+		runner = collector.NewRunner(cfg)
+		defer runner.Close()
+		alertEng = alert.NewEngine(cfg, nil)
+	}
 
 	if *once {
 		results := executeCycle(ctx, runner, alertEng, store)
@@ -120,13 +165,33 @@ func main() {
 	}
 
 	if *noTUI || !isInteractiveTerminal() {
+		if daemonCli != nil {
+			runDaemonStdout(ctx, daemonCli, *jsonOut)
+			return
+		}
 		runHeadless(ctx, cfg, runner, alertEng, store, *jsonOut)
 		return
 	}
 
-	if err := tui.Run(ctx, cfg, version, runner, alertEng, store); err != nil {
+	if err := tui.Run(ctx, cfg, version, runner, alertEng, store, daemonCli); err != nil {
 		log.Fatalf("[geckoo] tui error: %v", err)
 	}
+}
+
+func resolveDefaultConfigPath(localDefault, systemDefault string) string {
+	if _, err := os.Stat(localDefault); err == nil {
+		return localDefault
+	}
+	if _, err := os.Stat(systemDefault); err == nil {
+		return systemDefault
+	}
+	return localDefault
+}
+
+func runDaemonStdout(ctx context.Context, cli *daemon.Client, jsonOut bool) {
+	cli.Subscribe(ctx, func(evt daemon.StreamEvent) {
+		printCycle([]collector.CheckResult{evt.Result}, jsonOut)
+	})
 }
 
 func executeCycle(ctx context.Context, runner *collector.Runner, alertEng *alert.Engine, store *storage.Store) []collector.CheckResult {
@@ -211,8 +276,14 @@ func printCycle(results []collector.CheckResult, jsonOut bool) {
 	fmt.Println()
 }
 
-func printHistory(ctx context.Context, store *storage.Store, target string, limit int, jsonOut bool) error {
-	logs, err := store.RecentChecks(ctx, target, limit)
+func printHistory(ctx context.Context, store *storage.Store, daemonCli *daemon.Client, target string, limit int, jsonOut bool) error {
+	var logs []storage.CheckLog
+	var err error
+	if store != nil {
+		logs, err = store.RecentChecks(ctx, target, limit)
+	} else {
+		logs, err = daemonCli.History(ctx, target, limit)
+	}
 	if err != nil {
 		return err
 	}
@@ -224,7 +295,7 @@ func printHistory(ctx context.Context, store *storage.Store, target string, limi
 		return nil
 	}
 
-	if target != "" {
+	if target != "" && store != nil {
 		stats, err := store.TargetStats(ctx, target, time.Now().UTC().Add(-24*time.Hour))
 		if err == nil && stats.TotalChecks > 0 {
 			fmt.Printf("24h Summary for %s: %.2f%% uptime (%d/%d up) | avg %.1fms | max %.1fms\n\n",
@@ -247,8 +318,14 @@ func printHistory(ctx context.Context, store *storage.Store, target string, limi
 	return w.Flush()
 }
 
-func printAlerts(ctx context.Context, store *storage.Store, limit int, jsonOut bool) error {
-	alerts, err := store.RecentAlerts(ctx, limit)
+func printAlerts(ctx context.Context, store *storage.Store, daemonCli *daemon.Client, limit int, jsonOut bool) error {
+	var alerts []storage.AlertRecord
+	var err error
+	if store != nil {
+		alerts, err = store.RecentAlerts(ctx, limit)
+	} else {
+		alerts, err = daemonCli.Alerts(ctx, limit)
+	}
 	if err != nil {
 		return err
 	}

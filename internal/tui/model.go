@@ -13,6 +13,7 @@ import (
 	"github.com/Tushar-CodeSpace/geckoo/internal/alert"
 	"github.com/Tushar-CodeSpace/geckoo/internal/collector"
 	"github.com/Tushar-CodeSpace/geckoo/internal/config"
+	"github.com/Tushar-CodeSpace/geckoo/internal/daemon"
 	"github.com/Tushar-CodeSpace/geckoo/internal/storage"
 
 	"github.com/Tushar-CodeSpace/rtx"
@@ -102,6 +103,7 @@ type AppProps struct {
 	Runner          *collector.Runner
 	AlertEng        *alert.Engine
 	Store           *storage.Store
+	Daemon          *daemon.Client
 	InitialResults  []collector.CheckResult
 	DisableAutoPoll bool
 }
@@ -610,7 +612,11 @@ func NewRootNode(props AppProps) rtx.Node {
 }
 
 // Run launches the interactive rtx-based NOC TUI.
-func Run(ctx context.Context, cfg config.Config, version string, runner *collector.Runner, alertEng *alert.Engine, store *storage.Store) error {
+func Run(ctx context.Context, cfg config.Config, version string, runner *collector.Runner, alertEng *alert.Engine, store *storage.Store, daemonCli ...*daemon.Client) error {
+	var dc *daemon.Client
+	if len(daemonCli) > 0 {
+		dc = daemonCli[0]
+	}
 	root := NewRootNode(AppProps{
 		Ctx:      ctx,
 		Cfg:      cfg,
@@ -618,6 +624,7 @@ func Run(ctx context.Context, cfg config.Config, version string, runner *collect
 		Runner:   runner,
 		AlertEng: alertEng,
 		Store:    store,
+		Daemon:   dc,
 	})
 	return rtx.Run(root, rtx.WithTabFocus(false))
 }
@@ -637,6 +644,13 @@ func geckooApp(c *rtx.C, p AppProps) rtx.Node {
 	pausedFlag.Current.Store(state.paused)
 
 	triggerPoll := rtx.UseCallback(c, func(seedHistory bool) {
+		if p.Daemon != nil {
+			dispatch(actToast{text: "Syncing background daemon..."})
+			go func() {
+				_ = p.Daemon.Sync(p.Ctx)
+			}()
+			return
+		}
 		if p.Runner == nil || !pollingFlag.Current.CompareAndSwap(false, true) {
 			return
 		}
@@ -649,7 +663,7 @@ func geckooApp(c *rtx.C, p AppProps) rtx.Node {
 			}
 			dispatch(actPollDone{res: res})
 		}()
-	}, p.Runner, p.AlertEng, p.Store)
+	}, p.Daemon, p.Runner, p.AlertEng, p.Store)
 
 	exportSnapshot := func() {
 		name := fmt.Sprintf("geckoo-snapshot-%s.json", time.Now().UTC().Format("20060102-150405"))
@@ -663,11 +677,20 @@ func geckooApp(c *rtx.C, p AppProps) rtx.Node {
 
 	burstProbeSelected := func() {
 		sel, ok := selectedFromState(state)
-		if !ok || p.Runner == nil {
+		if !ok {
 			return
 		}
 		targetName := sel.TargetName
 		dispatch(actToast{text: "BURST 5x " + targetName})
+		if p.Daemon != nil {
+			go func() {
+				_ = p.Daemon.Burst(p.Ctx, targetName)
+			}()
+			return
+		}
+		if p.Runner == nil {
+			return
+		}
 		go func() {
 			for _, job := range p.Runner.Jobs() {
 				if job.Name != targetName {
@@ -714,6 +737,50 @@ func geckooApp(c *rtx.C, p AppProps) rtx.Node {
 			case <-stopWatch:
 			}
 		}()
+
+		if !p.DisableAutoPoll && p.Daemon != nil {
+			// Attach to running background geckoo daemon over Unix socket
+			subCtx, subCancel := context.WithCancel(p.Ctx)
+			go func() {
+				if snap, err := p.Daemon.Snapshot(subCtx); err == nil {
+					var latest []collector.CheckResult
+					for _, r := range snap.Latest {
+						latest = append(latest, r)
+					}
+					sort.Slice(latest, func(i, j int) bool {
+						return latest[i].TargetName < latest[j].TargetName
+					})
+					if len(snap.Stream) > 0 || len(snap.Alerts) > 0 {
+						dispatch(actSeedLoaded{res: pollResult{
+							seeded: snap.Stream,
+							alerts: snap.Alerts,
+						}})
+					}
+					if len(latest) > 0 {
+						dispatch(actPollDone{res: pollResult{
+							results: latest,
+							uptimes: snap.Uptimes,
+						}})
+					}
+					dispatch(actToast{text: "Attached to background daemon"})
+				}
+				p.Daemon.Subscribe(subCtx, func(evt daemon.StreamEvent) {
+					if pausedFlag.Current.Load() {
+						return
+					}
+					dispatch(actTargetSample{
+						res:       evt.Result,
+						alerts:    evt.Alerts,
+						uptimePct: evt.UptimePct,
+						hasUptime: evt.HasUptime,
+					})
+				})
+			}()
+			return func() {
+				subCancel()
+				close(stopWatch)
+			}
+		}
 
 		if !p.DisableAutoPoll && p.Runner != nil {
 			// Seed historical SQLite logs & alerts once asynchronously
@@ -1048,6 +1115,7 @@ func geckooApp(c *rtx.C, p AppProps) rtx.Node {
 				ThemeName:    theme.Name,
 				Now:          state.now,
 				Version:      p.Version,
+				Daemon:       p.Daemon != nil,
 				OnSelectView: func(v viewMode) { dispatch(actSetView{view: v}) },
 			}),
 			rtx.El(filterBar, filterBarProps{
@@ -1555,6 +1623,7 @@ type topBannerProps struct {
 	ThemeName    string
 	Now          time.Time
 	Version      string
+	Daemon       bool
 	Toast        string
 	OnSelectView func(viewMode)
 }
@@ -1579,6 +1648,8 @@ func topBanner(c *rtx.C, p topBannerProps) rtx.Node {
 		pollNode = ui.Badge("PAUSED", theme.Warn, rtx.Black)
 	case p.Polling && len(p.Results) == 0:
 		pollNode = ui.Spinner(ui.SpinnerProps{Label: "SYNC", Color: theme.Warn})
+	case p.Daemon:
+		pollNode = ui.Badge("● DAEMON", theme.Up, rtx.Black)
 	default:
 		pollNode = ui.Badge("● LIVE", theme.Up, rtx.Black)
 	}

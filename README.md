@@ -22,7 +22,30 @@
 
 ## Quick Install & Run
 
-### Option 1: `go install` (Recommended)
+### Option 1: Debian / Ubuntu `apt` (Recommended — includes background `systemd` service)
+
+Install `geckoo`, its `systemd` daemon (`geckoo.service`), and `/etc/geckoo/config.yml`:
+
+```bash
+curl -fsSL https://tushar-codespace.github.io/geckoo/install-apt.sh | sudo bash
+```
+
+Or add the APT repository manually:
+
+```bash
+curl -fsSL https://tushar-codespace.github.io/geckoo/geckoo-archive-keyring.gpg | sudo tee /usr/share/keyrings/geckoo-archive-keyring.gpg >/dev/null
+echo "deb [signed-by=/usr/share/keyrings/geckoo-archive-keyring.gpg] https://tushar-codespace.github.io/geckoo stable main" | sudo tee /etc/apt/sources.list.d/geckoo.list
+sudo apt update && sudo apt install -y geckoo
+```
+
+After installing via `apt`:
+- **Config file**: `/etc/geckoo/config.yml` (preserved on upgrades; reload with `sudo systemctl reload geckoo`)
+- **Database**: `/var/lib/geckoo/geckoo.db`
+- **Background monitoring**: runs 24/7 via `geckoo.service` even when the TUI is closed (`sudo systemctl status geckoo`)
+- **Attach TUI anytime**: simply run `geckoo` (automatically connects to the running daemon and displays `● DAEMON`)
+- **Upgrade anytime**: `sudo apt update && sudo apt upgrade`
+
+### Option 2: `go install`
 
 ```bash
 go install github.com/Tushar-CodeSpace/geckoo/cmd/geckoo@latest
@@ -34,19 +57,19 @@ Run immediately with zero config (monitors local CPU, RAM, Disk, and CPU/system 
 geckoo
 ```
 
-Or pass a config file for SSH, HTTP/TLS, TCP, ICMP, SNMP targets and alerts:
+Or pass a config file (by default `geckoo` checks `./config.yml`, then `/etc/geckoo/config.yml`):
 
 ```bash
 geckoo --config config.yml
 ```
 
-### Option 2: One-Line Installer Script
+### Option 3: One-Line Binary Installer Script
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Tushar-CodeSpace/geckoo/main/scripts/install.sh | bash
 ```
 
-### Option 3: Build From Source
+### Option 4: Build From Source
 
 ```bash
 git clone https://github.com/Tushar-CodeSpace/geckoo.git
