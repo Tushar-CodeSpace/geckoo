@@ -1183,7 +1183,8 @@ func buildOverviewBody(
 				Active:      state.focus == paneTargets,
 				Width:       rtx.Percent(100),
 				Height:      rtx.Cells(h1),
-				MaxRows:     max(1, h1-3),
+				InnerWidth:  max(48, w-4),
+				MaxRows:     max(1, h1-4),
 				OnFocus:     func() { dispatch(actSetFocus{focus: paneTargets}) },
 				OnSelectIdx: func(i int) { dispatch(actSelectIndex{idx: i}) },
 			}),
@@ -1215,7 +1216,7 @@ func buildOverviewBody(
 	// Top 3-card Graph & Vitals Deck (7 rows tall) + Bottom Split Workspace
 	graphDeckH := 7
 	splitH := max(10, bodyH-graphDeckH)
-	leftW := max(48, (w*42)/100)
+	leftW := max(54, (w*42)/100)
 	rightW := max(30, w-leftW-1)
 	topRightH := max(7, (splitH*42)/100)
 	botRightH := max(7, splitH-topRightH)
@@ -1253,7 +1254,8 @@ func buildOverviewBody(
 				Active:      state.focus == paneTargets,
 				Width:       rtx.Cells(leftW),
 				Height:      rtx.Percent(100),
-				MaxRows:     max(1, splitH-3),
+				InnerWidth:  max(48, leftW-4),
+				MaxRows:     max(1, splitH-4),
 				OnFocus:     func() { dispatch(actSetFocus{focus: paneTargets}) },
 				OnSelectIdx: func(i int) { dispatch(actSelectIndex{idx: i}) },
 			}),
@@ -1772,6 +1774,15 @@ func filterBar(c *rtx.C, p filterBarProps) rtx.Node {
 	)
 }
 
+const (
+	targetColStatusW  = 2
+	targetColProtoW   = 5
+	targetColStateW   = 8
+	targetColLatencyW = 7
+	targetColWaveW    = 6
+	targetColUptimeW  = 6
+)
+
 type targetsPaneProps struct {
 	Results     []collector.CheckResult
 	TotalCount  int
@@ -1783,9 +1794,15 @@ type targetsPaneProps struct {
 	Active      bool
 	Width       rtx.SizeValue
 	Height      rtx.SizeValue
+	InnerWidth  int
 	MaxRows     int
 	OnFocus     func()
 	OnSelectIdx func(int)
+}
+
+func targetsTargetColWidth(innerW int) int {
+	fixedW := targetColStatusW + targetColProtoW + targetColStateW + targetColLatencyW + targetColWaveW + targetColUptimeW + 6
+	return max(10, innerW-fixedW)
 }
 
 func targetsPane(c *rtx.C, p targetsPaneProps) rtx.Node {
@@ -1801,10 +1818,49 @@ func targetsPane(c *rtx.C, p targetsPaneProps) rtx.Node {
 		title = fmt.Sprintf("[1] ISSUES ONLY (%d/%d)", len(p.Results), p.TotalCount)
 	}
 	bColor := paneBorderColor(theme, p.Active)
+	targetW := targetsTargetColWidth(p.InnerWidth)
 
-	hdr := fmt.Sprintf("  %-13s %-5s %-8s %-7s %-7s %s", "TARGET", "PROTO", "STATUS", "LAT", "WAVE", "UP24H")
-	var rows []rtx.Node
-	rows = append(rows, rtx.Text(hdr).Bold().Fg(theme.Accent).Truncate())
+	cols := []struct {
+		w     int
+		label string
+		right bool
+	}{
+		{targetColStatusW, "ST", false},
+		{targetW, "TARGET", false},
+		{targetColProtoW, "PROTO", false},
+		{targetColStateW, "STATUS", false},
+		{targetColLatencyW, "LATENCY", true},
+		{targetColWaveW, "WAVE", false},
+		{targetColUptimeW, "UP24H", true},
+	}
+
+	hdrCells := make([]rtx.Node, 0, len(cols))
+	ruleCells := make([]rtx.Node, 0, len(cols))
+	for _, col := range cols {
+		lbl := fmt.Sprintf("%-*s", col.w, col.label)
+		if col.right {
+			lbl = fmt.Sprintf("%*s", col.w, col.label)
+		}
+		hdrCells = append(hdrCells, fixedTargetCell(col.w, rtx.Text(lbl).Bold().Fg(theme.Accent).NoWrap()))
+		ruleCells = append(ruleCells, fixedTargetCell(col.w, rtx.Text(strings.Repeat("─", col.w)).Fg(theme.BorderDim).NoWrap()))
+	}
+
+	headerRow := rtx.Box(rtx.BoxProps{
+		Direction: rtx.Row,
+		Width:     rtx.Percent(100),
+		Height:    rtx.Cells(1),
+		Gap:       1,
+		Bg:        theme.HeaderBg,
+	}, hdrCells...)
+
+	ruleRow := rtx.Box(rtx.BoxProps{
+		Direction: rtx.Row,
+		Width:     rtx.Percent(100),
+		Height:    rtx.Cells(1),
+		Gap:       1,
+	}, ruleCells...)
+
+	rows := []rtx.Node{headerRow, ruleRow}
 
 	if len(p.Results) == 0 {
 		if p.TotalCount == 0 {
@@ -1827,15 +1883,16 @@ func targetsPane(c *rtx.C, p targetsPaneProps) rtx.Node {
 			if up, ok := p.Uptimes[r.TargetName]; ok {
 				upStr = fmt.Sprintf("%5.1f%%", up)
 			}
-			spark := latencySamples(p.History[r.TargetName], 6)
+			spark := latencySamples(p.History[r.TargetName], targetColWaveW)
 			if len(spark) == 0 {
 				spark = []float64{r.LatencyMs}
 			}
 			rows = append(rows, rtx.ElKey(r.TargetName, targetRow, targetRowProps{
-				Result:   r,
-				Uptime:   upStr,
-				Spark:    spark,
-				Selected: i == p.Selected,
+				Result:    r,
+				Uptime:    upStr,
+				Spark:     spark,
+				TargetW:   targetW,
+				Selected:  i == p.Selected,
 				OnClick: func() {
 					if p.OnFocus != nil {
 						p.OnFocus()
@@ -1865,8 +1922,20 @@ type targetRowProps struct {
 	Result   collector.CheckResult
 	Uptime   string
 	Spark    []float64
+	TargetW  int
 	Selected bool
 	OnClick  func()
+}
+
+func fixedTargetCell(w int, child rtx.Node) rtx.Node {
+	return rtx.Box(rtx.BoxProps{Width: rtx.Cells(w), FlexShrink: rtx.FloatPtr(0)}, child)
+}
+
+func formatLatencyCell(ms float64) string {
+	if ms >= 1000 {
+		return fmt.Sprintf("%5.0fms", ms)
+	}
+	return fmt.Sprintf("%5.1fms", ms)
 }
 
 func targetRow(c *rtx.C, p targetRowProps) rtx.Node {
@@ -1882,7 +1951,8 @@ func targetRow(c *rtx.C, p targetRowProps) rtx.Node {
 	if p.Selected {
 		glyph = "▸"
 	}
-	lat := fmt.Sprintf("%5.1fms", r.LatencyMs)
+	targetW := max(10, p.TargetW)
+	lat := formatLatencyCell(r.LatencyMs)
 	statusTxt := statusLabel(r.Status)
 	rowBg := rtx.DefaultColor
 	nameFg := theme.Text
@@ -1894,15 +1964,16 @@ func targetRow(c *rtx.C, p targetRowProps) rtx.Node {
 		Direction: rtx.Row,
 		Width:     rtx.Percent(100),
 		Height:    rtx.Cells(1),
+		Gap:       1,
 		Bg:        rowBg,
 	},
-		rtx.Text(glyph+" ").Bold().Fg(statusColor(theme, r.Status)).NoWrap(),
-		rtx.Textf("%-13s ", truncate(r.TargetName, 13)).Bold().Fg(nameFg).NoWrap(),
-		rtx.Textf("%-5s ", truncate(strings.ToLower(r.TargetType), 5)).Fg(theme.Muted).NoWrap(),
-		rtx.Textf("%-8s ", statusTxt).Bold().Fg(statusColor(theme, r.Status)).NoWrap(),
-		rtx.Textf("%-7s ", lat).Fg(latencyColor(theme, r.LatencyMs)).NoWrap(),
-		rtx.Box(rtx.BoxProps{Width: rtx.Cells(8), FlexShrink: rtx.FloatPtr(0)}, ui.Sparkline(p.Spark, theme.Accent)),
-		rtx.Text(p.Uptime).Fg(theme.Primary).Truncate(),
+		fixedTargetCell(targetColStatusW, rtx.Text(glyph+" ").Bold().Fg(statusColor(theme, r.Status)).NoWrap()),
+		fixedTargetCell(targetW, rtx.Textf("%-*s", targetW, truncate(r.TargetName, targetW)).Bold().Fg(nameFg).NoWrap()),
+		fixedTargetCell(targetColProtoW, rtx.Textf("%-*s", targetColProtoW, truncate(strings.ToLower(r.TargetType), targetColProtoW)).Fg(theme.Muted).NoWrap()),
+		fixedTargetCell(targetColStateW, rtx.Textf("%-*s", targetColStateW, statusTxt).Bold().Fg(statusColor(theme, r.Status)).NoWrap()),
+		fixedTargetCell(targetColLatencyW, rtx.Textf("%*s", targetColLatencyW, lat).Fg(latencyColor(theme, r.LatencyMs)).NoWrap()),
+		fixedTargetCell(targetColWaveW, ui.Sparkline(p.Spark, theme.Accent)),
+		fixedTargetCell(targetColUptimeW, rtx.Textf("%*s", targetColUptimeW, p.Uptime).Fg(theme.Primary).NoWrap()),
 	)
 }
 

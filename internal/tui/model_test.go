@@ -84,6 +84,8 @@ func TestModelNavigationFilteringAndRender(t *testing.T) {
 			"DISK",
 			"53.4°C",
 			"[1] MONITORED TARGETS (2)",
+			"ST TARGET",
+			"PROTO STATUS   LATENCY WAVE    UP24H",
 			"[2] TARGET :: geckoo-host",
 			"[3] TELEMETRY STREAM (ALL)",
 			"THEME:PitchGreen",
