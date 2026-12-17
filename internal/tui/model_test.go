@@ -88,6 +88,7 @@ func TestModelNavigationFilteringAndRender(t *testing.T) {
 			"PROTO STATUS   LATENCY WAVE    UP24H",
 			"[2] TARGET :: geckoo-host",
 			"[3] TELEMETRY STREAM (ALL)",
+			"TIME     TARGET        PROTO STATUS   LATENCY DETAIL",
 			"THEME:PitchGreen",
 		} {
 			if !strings.Contains(view, want) {

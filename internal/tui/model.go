@@ -1201,14 +1201,15 @@ func buildOverviewBody(
 				OnFocus:        func() { dispatch(actSetFocus{focus: paneDetail}) },
 			}),
 			rtx.El(streamPane, streamPaneProps{
-				State:     state,
-				Active:    state.focus == paneStream,
-				Width:     rtx.Percent(100),
-				Height:    rtx.Cells(h3),
-				MaxRows:   max(1, h3-4),
-				OnFocus:   func() { dispatch(actSetFocus{focus: paneStream}) },
-				OnScroll:  func(d int) { dispatch(actScrollStream{delta: d}) },
-				OnSetMode: func(m streamMode) { dispatch(actSetStreamMode{mode: m}) },
+				State:      state,
+				Active:     state.focus == paneStream,
+				Width:      rtx.Percent(100),
+				Height:     rtx.Cells(h3),
+				InnerWidth: max(48, w-4),
+				MaxRows:    max(1, h3-4),
+				OnFocus:    func() { dispatch(actSetFocus{focus: paneStream}) },
+				OnScroll:   func(d int) { dispatch(actScrollStream{delta: d}) },
+				OnSetMode:  func(m streamMode) { dispatch(actSetStreamMode{mode: m}) },
 			}),
 		)
 	}
@@ -1277,14 +1278,15 @@ func buildOverviewBody(
 					OnFocus:        func() { dispatch(actSetFocus{focus: paneDetail}) },
 				}),
 				rtx.El(streamPane, streamPaneProps{
-					State:     state,
-					Active:    state.focus == paneStream,
-					Width:     rtx.Percent(100),
-					Height:    rtx.Cells(botRightH),
-					MaxRows:   max(1, botRightH-4),
-					OnFocus:   func() { dispatch(actSetFocus{focus: paneStream}) },
-					OnScroll:  func(d int) { dispatch(actScrollStream{delta: d}) },
-					OnSetMode: func(m streamMode) { dispatch(actSetStreamMode{mode: m}) },
+					State:      state,
+					Active:     state.focus == paneStream,
+					Width:      rtx.Percent(100),
+					Height:     rtx.Cells(botRightH),
+					InnerWidth: max(48, rightW-4),
+					MaxRows:    max(1, botRightH-4),
+					OnFocus:    func() { dispatch(actSetFocus{focus: paneStream}) },
+					OnScroll:   func(d int) { dispatch(actScrollStream{delta: d}) },
+					OnSetMode:  func(m streamMode) { dispatch(actSetStreamMode{mode: m}) },
 				}),
 			),
 		),
@@ -1805,44 +1807,41 @@ func targetsTargetColWidth(innerW int) int {
 	return max(10, innerW-fixedW)
 }
 
-func targetsPane(c *rtx.C, p targetsPaneProps) rtx.Node {
-	theme := rtx.UseContext(c, themeCtx)
-	rtx.UseMouse(c, func(ev term.MouseEvent) {
-		if ev.Action == term.MousePress && ev.Button == term.MouseLeft && p.OnFocus != nil {
-			p.OnFocus()
+type tableColumn struct {
+	w     int
+	label string
+	right bool
+	flex  bool
+}
+
+func renderTableHeaderAndRule(theme Theme, innerW int, cols []tableColumn) (rtx.Node, rtx.Node) {
+	usedW := max(0, len(cols)-1) // Gap: 1 between columns
+	for _, c := range cols {
+		if !c.flex {
+			usedW += c.w
 		}
-	})
-
-	title := fmt.Sprintf("[1] MONITORED TARGETS (%d)", len(p.Results))
-	if p.IssuesOnly {
-		title = fmt.Sprintf("[1] ISSUES ONLY (%d/%d)", len(p.Results), p.TotalCount)
-	}
-	bColor := paneBorderColor(theme, p.Active)
-	targetW := targetsTargetColWidth(p.InnerWidth)
-
-	cols := []struct {
-		w     int
-		label string
-		right bool
-	}{
-		{targetColStatusW, "ST", false},
-		{targetW, "TARGET", false},
-		{targetColProtoW, "PROTO", false},
-		{targetColStateW, "STATUS", false},
-		{targetColLatencyW, "LATENCY", true},
-		{targetColWaveW, "WAVE", false},
-		{targetColUptimeW, "UP24H", true},
 	}
 
 	hdrCells := make([]rtx.Node, 0, len(cols))
 	ruleCells := make([]rtx.Node, 0, len(cols))
 	for _, col := range cols {
-		lbl := fmt.Sprintf("%-*s", col.w, col.label)
-		if col.right {
-			lbl = fmt.Sprintf("%*s", col.w, col.label)
+		w := col.w
+		if col.flex && innerW > usedW {
+			w = max(col.w, innerW-usedW)
 		}
-		hdrCells = append(hdrCells, fixedTargetCell(col.w, rtx.Text(lbl).Bold().Fg(theme.Accent).NoWrap()))
-		ruleCells = append(ruleCells, fixedTargetCell(col.w, rtx.Text(strings.Repeat("─", col.w)).Fg(theme.BorderDim).NoWrap()))
+		lbl := fmt.Sprintf("%-*s", w, col.label)
+		if col.right {
+			lbl = fmt.Sprintf("%*s", w, col.label)
+		}
+		hdrText := rtx.Text(lbl).Bold().Fg(theme.Accent).NoWrap()
+		ruleText := rtx.Text(strings.Repeat("─", w)).Fg(theme.BorderDim).NoWrap()
+		if col.flex {
+			hdrCells = append(hdrCells, rtx.Box(rtx.BoxProps{FlexGrow: 1, MinWidth: col.w, Overflow: rtx.OverflowClip}, hdrText))
+			ruleCells = append(ruleCells, rtx.Box(rtx.BoxProps{FlexGrow: 1, MinWidth: col.w, Overflow: rtx.OverflowClip}, ruleText))
+		} else {
+			hdrCells = append(hdrCells, fixedTargetCell(w, hdrText))
+			ruleCells = append(ruleCells, fixedTargetCell(w, ruleText))
+		}
 	}
 
 	headerRow := rtx.Box(rtx.BoxProps{
@@ -1859,6 +1858,34 @@ func targetsPane(c *rtx.C, p targetsPaneProps) rtx.Node {
 		Height:    rtx.Cells(1),
 		Gap:       1,
 	}, ruleCells...)
+
+	return headerRow, ruleRow
+}
+
+func targetsPane(c *rtx.C, p targetsPaneProps) rtx.Node {
+	theme := rtx.UseContext(c, themeCtx)
+	rtx.UseMouse(c, func(ev term.MouseEvent) {
+		if ev.Action == term.MousePress && ev.Button == term.MouseLeft && p.OnFocus != nil {
+			p.OnFocus()
+		}
+	})
+
+	title := fmt.Sprintf("[1] MONITORED TARGETS (%d)", len(p.Results))
+	if p.IssuesOnly {
+		title = fmt.Sprintf("[1] ISSUES ONLY (%d/%d)", len(p.Results), p.TotalCount)
+	}
+	bColor := paneBorderColor(theme, p.Active)
+	targetW := targetsTargetColWidth(p.InnerWidth)
+
+	headerRow, ruleRow := renderTableHeaderAndRule(theme, p.InnerWidth, []tableColumn{
+		{w: targetColStatusW, label: "ST"},
+		{w: targetW, label: "TARGET"},
+		{w: targetColProtoW, label: "PROTO"},
+		{w: targetColStateW, label: "STATUS"},
+		{w: targetColLatencyW, label: "LATENCY", right: true},
+		{w: targetColWaveW, label: "WAVE"},
+		{w: targetColUptimeW, label: "UP24H", right: true},
+	})
 
 	rows := []rtx.Node{headerRow, ruleRow}
 
@@ -2187,15 +2214,26 @@ func buildMetricGauges(theme Theme, sel collector.CheckResult) []rtx.Node {
 	return gauges
 }
 
+const (
+	streamColTimeW   = 8
+	streamColTargetW = 13
+	streamColProtoW  = 5
+	streamColStateW  = 8
+	streamColLatW    = 7
+	streamColSevW    = 8
+	streamColRuleW   = 10
+)
+
 type streamPaneProps struct {
-	State     dashboardState
-	Active    bool
-	Width     rtx.SizeValue
-	Height    rtx.SizeValue
-	MaxRows   int
-	OnFocus   func()
-	OnScroll  func(int)
-	OnSetMode func(streamMode)
+	State      dashboardState
+	Active     bool
+	Width      rtx.SizeValue
+	Height     rtx.SizeValue
+	InnerWidth int
+	MaxRows    int
+	OnFocus    func()
+	OnScroll   func(int)
+	OnSetMode  func(streamMode)
 }
 
 func streamPane(c *rtx.C, p streamPaneProps) rtx.Node {
@@ -2238,7 +2276,7 @@ func streamPane(c *rtx.C, p streamPaneProps) rtx.Node {
 	}
 
 	var rows []rtx.Node
-	maxRows := max(1, p.MaxRows)
+	tableRowsMax := max(1, p.MaxRows-1)
 
 	if p.State.streamMode == modeAlerts {
 		rows = append(rows, rtx.Box(rtx.BoxProps{Direction: rtx.Row, Gap: 1, Align: rtx.AlignCenter},
@@ -2248,15 +2286,22 @@ func streamPane(c *rtx.C, p streamPaneProps) rtx.Node {
 			tabChip("ALERTS", modeAlerts),
 			rtx.Textf("• Events: %d • Scroll: %d", len(p.State.alerts), p.State.streamScroll).Fg(theme.Dim).Truncate(),
 		))
+		hdrRow, ruleRow := renderTableHeaderAndRule(theme, p.InnerWidth, []tableColumn{
+			{w: streamColTimeW, label: "TIME"},
+			{w: streamColTargetW, label: "TARGET"},
+			{w: streamColSevW, label: "SEVERITY"},
+			{w: streamColRuleW, label: "RULE"},
+			{w: 12, label: "MESSAGE", flex: true},
+		})
+		rows = append(rows, hdrRow, ruleRow)
+
 		if len(p.State.alerts) == 0 {
 			rows = append(rows, rtx.Text("No alert events recorded yet.").Fg(theme.Dim).NoWrap())
 		} else {
 			start := min(p.State.streamScroll, max(0, len(p.State.alerts)-1))
-			end := min(len(p.State.alerts), start+maxRows)
-			for _, al := range p.State.alerts[start:end] {
-				ts := al.Timestamp.UTC().Format("15:04:05")
+			end := min(len(p.State.alerts), start+tableRowsMax)
+			for i, al := range p.State.alerts[start:end] {
 				sev := strings.ToUpper(al.Severity)
-				line := fmt.Sprintf("%s [%s] %s (%s) %s", ts, al.TargetName, sev, al.Rule, al.Message)
 				col := theme.Up
 				switch al.Severity {
 				case string(alert.SeverityCritical):
@@ -2264,7 +2309,25 @@ func streamPane(c *rtx.C, p streamPaneProps) rtx.Node {
 				case string(alert.SeverityWarning):
 					col = theme.Warn
 				}
-				rows = append(rows, rtx.Text(line).Bold().Fg(col).Truncate())
+				rowBg := rtx.DefaultColor
+				if i%2 == 1 {
+					rowBg = theme.HeaderBg
+				}
+				rows = append(rows, rtx.Box(rtx.BoxProps{
+					Direction: rtx.Row,
+					Gap:       1,
+					Width:     rtx.Percent(100),
+					Height:    rtx.Cells(1),
+					Bg:        rowBg,
+				},
+					fixedTargetCell(streamColTimeW, rtx.Text(al.Timestamp.UTC().Format("15:04:05")).Fg(theme.Dim).NoWrap()),
+					fixedTargetCell(streamColTargetW, rtx.Textf("%-*s", streamColTargetW, truncate(al.TargetName, streamColTargetW)).Bold().Fg(theme.Accent).NoWrap()),
+					fixedTargetCell(streamColSevW, rtx.Textf("%-*s", streamColSevW, truncate(sev, streamColSevW)).Bold().Fg(col).NoWrap()),
+					fixedTargetCell(streamColRuleW, rtx.Textf("%-*s", streamColRuleW, truncate(al.Rule, streamColRuleW)).Fg(theme.Muted).NoWrap()),
+					rtx.Box(rtx.BoxProps{FlexGrow: 1, MinWidth: 10, Overflow: rtx.OverflowClip},
+						rtx.Text(al.Message).Fg(col).Truncate(),
+					),
+				))
 			}
 		}
 		return rtx.Box(rtx.BoxProps{
@@ -2289,14 +2352,44 @@ func streamPane(c *rtx.C, p streamPaneProps) rtx.Node {
 		rtx.Textf("• Events: %d • Scroll: %d", len(events), p.State.streamScroll).Fg(theme.Dim).Truncate(),
 	))
 
+	if p.State.streamMode == modeLog {
+		hdrRow, ruleRow := renderTableHeaderAndRule(theme, p.InnerWidth, []tableColumn{
+			{w: streamColTimeW, label: "TIME"},
+			{w: streamColTargetW, label: "TARGET"},
+			{w: streamColProtoW, label: "PROTO"},
+			{w: streamColStateW, label: "STATUS"},
+			{w: streamColLatW, label: "LATENCY", right: true},
+			{w: 12, label: "DETAIL", flex: true},
+		})
+		rows = append(rows, hdrRow, ruleRow)
+	} else if p.State.streamMode == modeHex {
+		hdrRow, ruleRow := renderTableHeaderAndRule(theme, p.InnerWidth, []tableColumn{
+			{w: 6, label: "OFFSET"},
+			{w: 1, label: "|"},
+			{w: 19, label: "FL FRAME[0..5]"},
+			{w: 1, label: "|"},
+			{w: 12, label: "TARGET"},
+			{w: 4, label: "TYPE"},
+			{w: 8, label: "LATENCY", right: true},
+			{w: 1, label: "|"},
+			{w: 10, label: "PAYLOAD", flex: true},
+		})
+		rows = append(rows, hdrRow, ruleRow)
+	}
+
 	if len(events) == 0 {
 		rows = append(rows, rtx.Text("Awaiting telemetry frames...").Fg(theme.Dim).NoWrap())
 	} else {
+		rowLimit := tableRowsMax
+		if p.State.streamMode == modeJSON {
+			rowLimit = max(1, p.MaxRows)
+		}
 		total := len(events)
 		startOffset := min(p.State.streamScroll, max(0, total-1))
 		count := 0
-		for idx := total - 1 - startOffset; idx >= 0 && count < maxRows; idx-- {
+		for idx := total - 1 - startOffset; idx >= 0 && count < rowLimit; idx-- {
 			ev := events[idx]
+			rowIdx := count
 			count++
 			if p.State.streamMode == modeJSON {
 				frame := buildStreamJSONFrame(ev)
@@ -2309,27 +2402,32 @@ func streamPane(c *rtx.C, p streamPaneProps) rtx.Node {
 				continue
 			}
 
-			kindLabel := "METRIC"
-			kindColor := theme.Primary
-			if ev.Status == collector.StatusWarn {
-				kindLabel = "WARN  "
-				kindColor = theme.Warn
-			} else if ev.Status == collector.StatusDown {
-				kindLabel = "DOWN  "
-				kindColor = theme.Down
-			}
-
-			payload := fmt.Sprintf("status=%s proto=%s latency=%.1fms %s",
-				statusLabel(ev.Status), strings.ToLower(ev.TargetType), ev.LatencyMs, ev.Summary)
+			detail := ev.Summary
+			detailColor := theme.Muted
 			if ev.Error != "" {
-				payload = fmt.Sprintf("status=%s proto=%s err=%q", statusLabel(ev.Status), strings.ToLower(ev.TargetType), ev.Error)
+				detail = "ERR: " + ev.Error
+				detailColor = theme.Down
+			}
+			rowBg := rtx.DefaultColor
+			if rowIdx%2 == 1 {
+				rowBg = theme.HeaderBg
 			}
 
-			rows = append(rows, rtx.Box(rtx.BoxProps{Direction: rtx.Row, Gap: 1, Width: rtx.Percent(100), Height: rtx.Cells(1)},
-				rtx.Box(rtx.BoxProps{FlexShrink: rtx.FloatPtr(0)}, rtx.Text(ev.Timestamp.UTC().Format("15:04:05")).Fg(theme.Dim).NoWrap()),
-				rtx.Box(rtx.BoxProps{FlexShrink: rtx.FloatPtr(0)}, rtx.Text("["+ev.TargetName+"]").Fg(theme.Accent).NoWrap()),
-				rtx.Box(rtx.BoxProps{FlexShrink: rtx.FloatPtr(0)}, rtx.Text(kindLabel).Bold().Fg(kindColor).NoWrap()),
-				rtx.Box(rtx.BoxProps{FlexGrow: 1}, rtx.Text(payload).Fg(theme.Muted).Truncate()),
+			rows = append(rows, rtx.Box(rtx.BoxProps{
+				Direction: rtx.Row,
+				Gap:       1,
+				Width:     rtx.Percent(100),
+				Height:    rtx.Cells(1),
+				Bg:        rowBg,
+			},
+				fixedTargetCell(streamColTimeW, rtx.Text(ev.Timestamp.UTC().Format("15:04:05")).Fg(theme.Dim).NoWrap()),
+				fixedTargetCell(streamColTargetW, rtx.Textf("%-*s", streamColTargetW, truncate(ev.TargetName, streamColTargetW)).Bold().Fg(theme.Accent).NoWrap()),
+				fixedTargetCell(streamColProtoW, rtx.Textf("%-*s", streamColProtoW, truncate(strings.ToLower(ev.TargetType), streamColProtoW)).Fg(theme.Muted).NoWrap()),
+				fixedTargetCell(streamColStateW, rtx.Textf("%-*s", streamColStateW, statusLabel(ev.Status)).Bold().Fg(statusColor(theme, ev.Status)).NoWrap()),
+				fixedTargetCell(streamColLatW, rtx.Textf("%*s", streamColLatW, formatLatencyCell(ev.LatencyMs)).Fg(latencyColor(theme, ev.LatencyMs)).NoWrap()),
+				rtx.Box(rtx.BoxProps{FlexGrow: 1, MinWidth: 10, Overflow: rtx.OverflowClip},
+					rtx.Text(detail).Fg(detailColor).Truncate(),
+				),
 			))
 		}
 	}
