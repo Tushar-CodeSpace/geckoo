@@ -1,0 +1,15 @@
+# Binaries & build artifacts
+/geckoo
+/dist/
+*.exe
+
+# Runtime SQLite database files & exports
+*.db
+*.db-shm
+*.db-wal
+geckoo-snapshot-*.json
+
+# Local environment & private configs
+config.yml
+.env
+.env.local

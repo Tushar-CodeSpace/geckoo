@@ -1,0 +1,25 @@
+[Unit]
+Description=geckoo - Fully Agentless System & Network Monitor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=geckoo
+Group=geckoo
+WorkingDirectory=/var/lib/geckoo
+ExecStart=/usr/local/bin/geckoo --config /etc/geckoo/config.yml --no-tui
+Restart=on-failure
+RestartSec=5s
+
+# Security hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+ReadWritePaths=/var/lib/geckoo
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
+
+[Install]
+WantedBy=multi-user.target
