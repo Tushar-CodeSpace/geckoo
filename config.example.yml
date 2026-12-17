@@ -103,18 +103,19 @@ targets:
 alerts:
   cooldown_seconds: 300
   notify_on_recovery: true
-  webhooks:
-    - name: "ops-slack"
-      type: "slack"
-      url: "${SLACK_WEBHOOK_URL}"
-      min_severity: "warning"
-    - name: "ops-discord"
-      type: "discord"
-      url: "${DISCORD_WEBHOOK_URL}"
-      min_severity: "critical"
-    - name: "custom-webhook"
-      type: "generic"
-      url: "${GENERIC_WEBHOOK_URL}"
-      headers:
-        Authorization: "Bearer ${WEBHOOK_TOKEN}"
-      min_severity: "warning"
+  # Uncomment and export webhook URL env vars to enable outbound notifications:
+  # webhooks:
+  #   - name: "ops-slack"
+  #     type: "slack"
+  #     url: "${SLACK_WEBHOOK_URL}"
+  #     min_severity: "warning"
+  #   - name: "ops-discord"
+  #     type: "discord"
+  #     url: "${DISCORD_WEBHOOK_URL}"
+  #     min_severity: "critical"
+  #   - name: "custom-webhook"
+  #     type: "generic"
+  #     url: "${GENERIC_WEBHOOK_URL}"
+  #     headers:
+  #       Authorization: "Bearer ${WEBHOOK_TOKEN}"
+  #     min_severity: "warning"

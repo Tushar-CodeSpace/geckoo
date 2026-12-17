@@ -58,6 +58,21 @@ alerts:
 	}
 }
 
+func TestExampleConfigValidWithoutEnv(t *testing.T) {
+	t.Setenv("SLACK_WEBHOOK_URL", "")
+	t.Setenv("DISCORD_WEBHOOK_URL", "")
+	t.Setenv("GENERIC_WEBHOOK_URL", "")
+	t.Setenv("SNMP_COMMUNITY", "")
+
+	cfg, err := Load(filepath.Join("..", "..", "config.example.yml"))
+	if err != nil {
+		t.Fatalf("expected config.example.yml to validate without webhook env vars: %v", err)
+	}
+	if len(cfg.Targets) == 0 {
+		t.Fatalf("expected example targets in config.example.yml")
+	}
+}
+
 func TestValidateRejectsInvalidTargets(t *testing.T) {
 	tests := []struct {
 		name string
