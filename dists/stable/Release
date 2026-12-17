@@ -1,0 +1,28 @@
+Origin: Geckoo
+Label: Geckoo
+Suite: stable
+Codename: stable
+Architectures: amd64 arm64
+Components: main
+Description: Geckoo Agentless Infrastructure Monitor APT Repository
+Date: Thu, 17 Dec 2026 19:33:24 GMT
+MD5Sum:
+ 6764a2afae924888a6469ed68e41bf52              796 main/binary-amd64/Packages
+ 6c3d00c71713bedc3c5fac70c777459b              555 main/binary-amd64/Packages.gz
+ 2d3ea20c0623a9dc2bedc119263eac16              796 main/binary-arm64/Packages
+ 981cd0f71992cc6c87af71cc6a84265d              555 main/binary-arm64/Packages.gz
+SHA1:
+ b8f5c626a013324a603077ec0650bc3e237953e8              796 main/binary-amd64/Packages
+ 56b43946719150bbadf47d841a9c1354a379714c              555 main/binary-amd64/Packages.gz
+ e042bf762aeb837e63d021e5e76ad0787bde8d64              796 main/binary-arm64/Packages
+ 0eb6919b91749cb9abd0c016428df46b7f5d4daa              555 main/binary-arm64/Packages.gz
+SHA256:
+ 5ef19959ce2d9ca5aaa9469159b66b73b3abefad15fd7349118176dcde3ea35d              796 main/binary-amd64/Packages
+ f9e837bdda91c58dc13cb5b39dc15430e93abbd30637b987105a84796ce9a272              555 main/binary-amd64/Packages.gz
+ 3365fa7020109fb72ff29dd5bd46cad779be12122d40fc79edc46d49e6377e0d              796 main/binary-arm64/Packages
+ d1d7197da48c50580edad835d8d9690722c297da857b9ed12638db5d685fc21b              555 main/binary-arm64/Packages.gz
+SHA512:
+ 04126a556bc49b721437c53b07d397b35732fd949fc58f3ad79b5c5de5be196496f05aa4dfb779611726127edb0f1f1d003535566fc41fcb07182af39e603adb              796 main/binary-amd64/Packages
+ 8e1bc021a2267655f8b42d19225c8cef28d3924a531e8349d0c531ba0ae3e7328b184ebb5330da0ba070520834981a150fa5db7ad4e1ed87669e8a033dc79aac              555 main/binary-amd64/Packages.gz
+ 276a42ad160e78e924046062d7406961b16e2d35901f24022af57169c5ba9a245a022d8cdad34fa8b996edc2d5a2365c8a897902cb8f11757e21ca30fedb7457              796 main/binary-arm64/Packages
+ 4c635886799b03b22421256510be35118c6d34d238ca8100323a08a71b45bd0e41a9af779be8b7f253c73d5053eca7f53b47fb5ab01ef80d11148f8778137271              555 main/binary-arm64/Packages.gz
