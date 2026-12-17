@@ -1,0 +1,175 @@
+name: Geckoo Master Pipeline
+
+on:
+  push:
+    branches: [main]
+    tags:
+      - "v*"
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (optional, triggers DEB & APT publish when set e.g. 0.2.1)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test with race detector
+        run: go test -race -v ./...
+
+      - name: Build static binary
+        run: CGO_ENABLED=0 go build -trimpath -o geckoo ./cmd/geckoo
+
+      - name: Validate shipped configs
+        run: |
+          ./geckoo --config config.example.yml --validate
+          ./geckoo --config packaging/etc/config.yml --validate
+
+  govulncheck:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Install govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@latest
+
+      - name: Run Go vulnerability check
+        run: govulncheck ./...
+
+  codeql:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: go
+
+      - name: Autobuild
+        uses: github/codeql-action/autobuild@v3
+
+      - name: Perform CodeQL Analysis
+        uses: github/codeql-action/analyze@v3
+
+  release-deb-and-apt:
+    needs: [test-and-build, govulncheck]
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.event.inputs.version != '')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Determine release version
+        id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            RAW="${{ github.event.inputs.version }}"
+          else
+            RAW="${GITHUB_REF_NAME}"
+          fi
+          CLEAN="${RAW#v}"
+          echo "raw=v${CLEAN}" >> "$GITHUB_OUTPUT"
+          echo "clean=${CLEAN}" >> "$GITHUB_OUTPUT"
+
+      - name: Install Debian packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dpkg-dev
+
+      - name: Build Debian packages (amd64 & arm64)
+        run: |
+          chmod +x scripts/build-deb.sh scripts/build-apt-repo.sh
+          ./scripts/build-deb.sh "${{ steps.ver.outputs.clean }}" amd64 dist
+          ./scripts/build-deb.sh "${{ steps.ver.outputs.clean }}" arm64 dist
+          ls -lh dist/
+
+      - name: Restore existing gh-pages pool packages (if present)
+        run: |
+          mkdir -p apt-repo/pool/main/g/geckoo
+          if git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
+            git fetch origin gh-pages --depth=1
+            git checkout FETCH_HEAD -- pool/ || true
+            if [ -d pool/main/g/geckoo ]; then
+              cp -rn pool/main/g/geckoo/*.deb dist/ || true
+              rm -rf pool
+            fi
+          fi
+
+      - name: Import APT GPG signing key
+        env:
+          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+        run: |
+          if [ -n "$APT_GPG_PRIVATE_KEY" ]; then
+            printf '%s\n' "$APT_GPG_PRIVATE_KEY" | gpg --batch --import
+            KEY_ID="$(gpg --list-secret-keys --with-colons | awk -F: '/^sec:/ {print $5; exit}')"
+            echo "APT_GPG_KEY_ID=${KEY_ID}" >> "$GITHUB_ENV"
+          else
+            echo "WARNING: APT_GPG_PRIVATE_KEY secret not set; APT repo will be unsigned" >&2
+          fi
+
+      - name: Build & sign APT repository
+        env:
+          APT_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
+        run: |
+          ./scripts/build-apt-repo.sh dist apt-repo
+
+      - name: Publish APT repository to gh-pages
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_branch: gh-pages
+          publish_dir: ./apt-repo
+          keep_files: false
+
+      - name: Publish GitHub Release with .deb assets
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.raw }}
+          name: "geckoo ${{ steps.ver.outputs.raw }}"
+          files: |
+            dist/*.deb
+            packaging/apt/geckoo-archive-keyring.gpg
+          generate_release_notes: true

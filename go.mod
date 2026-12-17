@@ -1,6 +1,6 @@
 module github.com/Tushar-CodeSpace/geckoo
 
-go 1.27.1
+go 1.27.5
 
 require (
 	github.com/Tushar-CodeSpace/rtx v0.1.0
