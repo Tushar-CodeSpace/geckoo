@@ -1,0 +1,27 @@
+name: Bug Report
+description: Report a bug in geckoo daemon, collectors, packaging, or TUI
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and expected behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Installed via apt / go install
+        2. Config snippet (redact secrets)
+        3. Output or behavior observed
+  - type: input
+    id: version
+    attributes:
+      label: geckoo version & OS
+      placeholder: "e.g. geckoo v0.2.0 on Ubuntu 24.04 amd64"
+    validations:
+      required: true

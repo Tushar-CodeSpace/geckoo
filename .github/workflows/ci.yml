@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   test-and-build:
     runs-on: ubuntu-latest
@@ -25,5 +28,7 @@ jobs:
       - name: Build static binary
         run: CGO_ENABLED=0 go build -trimpath -o geckoo ./cmd/geckoo
 
-      - name: Validate example config
-        run: ./geckoo --config config.example.yml --validate
+      - name: Validate shipped configs
+        run: |
+          ./geckoo --config config.example.yml --validate
+          ./geckoo --config packaging/etc/config.yml --validate

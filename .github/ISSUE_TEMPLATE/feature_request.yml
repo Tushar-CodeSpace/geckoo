@@ -1,0 +1,17 @@
+name: Feature Request
+description: Propose a new collector, telemetry metric, or TUI enhancement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Use Case
+      description: What monitoring or workflow need does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Design
+      description: Remember geckoo stays 100% agentless and CGO-free (CGO_ENABLED=0).

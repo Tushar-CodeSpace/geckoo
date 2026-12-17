@@ -1,0 +1,8 @@
+# Require maintainer review on all changes, with explicit ownership on security-sensitive paths.
+* @Tushar-CodeSpace
+/.github/ @Tushar-CodeSpace
+/packaging/ @Tushar-CodeSpace
+/scripts/ @Tushar-CodeSpace
+/internal/daemon/ @Tushar-CodeSpace
+/internal/collector/ @Tushar-CodeSpace
+/SECURITY.md @Tushar-CodeSpace
