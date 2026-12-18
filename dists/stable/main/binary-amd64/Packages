@@ -52,3 +52,21 @@ Description: Agentless real-time infrastructure monitor and hacker NOC TUI
  agents. Runs continuously in the background via systemd using
  /etc/geckoo/config.yml and lets you attach the interactive TUI at any time.
 
+Package: geckoo
+Version: 0.2.3
+Architecture: amd64
+Maintainer: Tushar-CodeSpace <tushar@users.noreply.github.com>
+Filename: pool/main/g/geckoo/geckoo_0.2.3_amd64.deb
+Size: 5015054
+MD5sum: a459f068de14e233e43da52b41efc8fb
+SHA1: 81d567249b5692abf8bcb4573b89e0e29ca56555
+SHA256: ed2c2ac4aaf8af3d8b30b1390aac60c9dc791611382424d79d1a61c366d737e4
+Section: admin
+Priority: optional
+Homepage: https://github.com/Tushar-CodeSpace/geckoo
+Description: Agentless real-time infrastructure monitor and hacker NOC TUI
+ Geckoo monitors local and remote Linux/Unix hosts (SSH), HTTP/TLS endpoints,
+ TCP ports, ICMP reachability, and SNMP devices without installing remote
+ agents. Runs continuously in the background via systemd using
+ /etc/geckoo/config.yml and lets you attach the interactive TUI at any time.
+
