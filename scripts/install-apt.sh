@@ -23,7 +23,10 @@ echo "deb [signed-by=${KEYRING_PATH}] ${APT_BASE_URL} stable main" > "$LIST_PATH
 
 echo "[geckoo-apt] Updating apt cache and installing geckoo..."
 apt-get update
-apt-get install -y geckoo
+apt-get install -y \
+  -o Dpkg::Options::="--force-confdef" \
+  -o Dpkg::Options::="--force-confold" \
+  geckoo
 
 echo ""
 echo "[geckoo-apt] Installed successfully!"
