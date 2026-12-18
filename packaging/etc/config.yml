@@ -27,7 +27,7 @@ host:
     disk_pct_crit: 92.0
 
 # Add remote targets below (SSH, HTTP/TLS, TCP, ICMP, SNMP):
-targets: []
+targets:
 #  - name: "api-prod"
 #    type: "http"
 #    timeout_seconds: 5
@@ -49,6 +49,10 @@ targets: []
 #      port: 22
 #      user: "monitor"
 #      key_path: "/root/.ssh/id_ed25519"
+#      # Or authenticate with password (remove/comment key_path above if using password only):
+#      # password: "${SSH_PASSWORD}"
+#      # known_hosts_path: "/root/.ssh/known_hosts"
+#      # insecure_ignore_host_key: false
 #      disk_mount: "/"
 #
 #  - name: "postgres-db"

@@ -176,8 +176,8 @@ func sshTimeout(target config.TargetConfig) time.Duration {
 
 func sshConfigFingerprint(target config.TargetConfig) string {
 	cfg := target.SSH
-	return fmt.Sprintf("%s:%d|%s|%s|%s|%s|%t",
-		cfg.Host, cfg.Port, cfg.User, cfg.KeyPath, cfg.KnownHostsPath, cfg.Password, cfg.InsecureIgnoreHostKey)
+	return fmt.Sprintf("%s:%d|%s|%s|%s|%s|%s|%t",
+		cfg.Host, cfg.Port, cfg.User, cfg.KeyPath, cfg.Passphrase, cfg.KnownHostsPath, cfg.Password, cfg.InsecureIgnoreHostKey)
 }
 
 func dialSSHClient(ctx context.Context, target config.TargetConfig, timeout time.Duration) (*ssh.Client, error) {
@@ -333,7 +333,17 @@ func buildSSHAuth(cfg *config.SSHConfig) ([]ssh.AuthMethod, error) {
 	}
 
 	if cfg.Password != "" {
-		methods = append(methods, ssh.Password(cfg.Password))
+		password := cfg.Password
+		methods = append(methods,
+			ssh.Password(password),
+			ssh.KeyboardInteractive(func(_, _ string, questions []string, _ []bool) ([]string, error) {
+				answers := make([]string, len(questions))
+				for i := range questions {
+					answers[i] = password
+				}
+				return answers, nil
+			}),
+		)
 	}
 
 	if len(methods) == 0 {

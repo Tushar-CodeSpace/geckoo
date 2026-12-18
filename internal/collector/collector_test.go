@@ -351,3 +351,97 @@ func TestSSHPoolReusesConnectionAndReconnectsOnDrop(t *testing.T) {
 		t.Fatalf("expected 2 handshakes after reconnect, got %d", handshakes.Load())
 	}
 }
+
+func TestCheckSSHKeyboardInteractivePassword(t *testing.T) {
+	_, hostPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostSigner, err := ssh.NewSignerFromKey(hostPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	serverCfg := &ssh.ServerConfig{
+		KeyboardInteractiveCallback: func(_ ssh.ConnMetadata, client ssh.KeyboardInteractiveChallenge) (*ssh.Permissions, error) {
+			answers, err := client("nido", "", []string{"Password: "}, []bool{false})
+			if err != nil || len(answers) != 1 || answers[0] != "secret-pass" {
+				return nil, fmt.Errorf("bad keyboard-interactive password")
+			}
+			return nil, nil
+		},
+	}
+	serverCfg.AddHostKey(hostSigner)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	go func() {
+		for {
+			tcpConn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				sConn, chans, reqs, err := ssh.NewServerConn(c, serverCfg)
+				if err != nil {
+					_ = c.Close()
+					return
+				}
+				defer sConn.Close()
+				go ssh.DiscardRequests(reqs)
+				for newChan := range chans {
+					if newChan.ChannelType() != "session" {
+						_ = newChan.Reject(ssh.UnknownChannelType, "unsupported")
+						continue
+					}
+					ch, chReqs, err := newChan.Accept()
+					if err != nil {
+						continue
+					}
+					go func(channel ssh.Channel, requests <-chan *ssh.Request) {
+						defer channel.Close()
+						for req := range requests {
+							if req.Type == "exec" {
+								if req.WantReply {
+									_ = req.Reply(true, nil)
+								}
+								_, _ = channel.Write([]byte("---LOAD---\n0.15 0.10 0.05 1/100 1\n---MEM---\nMemTotal: 1000 kB\nMemAvailable: 500 kB\n---DISK---\nFilesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sda1 100 25 75 25% /\n"))
+								_, _ = channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{0}))
+								return
+							}
+							if req.WantReply {
+								_ = req.Reply(false, nil)
+							}
+						}
+					}(ch, chReqs)
+				}
+			}(tcpConn)
+		}
+	}()
+
+	host, portStr, _ := net.SplitHostPort(ln.Addr().String())
+	port, _ := strconv.Atoi(portStr)
+
+	target := config.TargetConfig{
+		Name:           "kbd-ssh",
+		Type:           config.TargetSSH,
+		TimeoutSeconds: 3,
+		SSH: &config.SSHConfig{
+			Host:                  host,
+			Port:                  port,
+			User:                  "nido",
+			Password:              "secret-pass",
+			InsecureIgnoreHostKey: true,
+			DiskMount:             "/",
+		},
+	}
+
+	res := CheckSSH(context.Background(), target)
+	if res.Status != StatusUp {
+		t.Fatalf("expected StatusUp via keyboard-interactive password auth, got %s (%s)", res.Status, res.Error)
+	}
+}

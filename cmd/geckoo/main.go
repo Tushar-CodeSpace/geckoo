@@ -59,35 +59,30 @@ func main() {
 		return
 	}
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	var daemonCli *daemon.Client
+	if !*daemonMode && !*standalone && !*once && !*validateOnly {
+		if cli, cerr := daemon.Connect(ctx, *socketPath); cerr == nil {
+			daemonCli = cli
+		}
+	}
+
 	resolvedCfgPath := *cfgPath
 	if !configFlagSet {
 		resolvedCfgPath = resolveDefaultConfigPath(*cfgPath, systemConfigPath)
 	}
 
-	cfg, err := config.Load(resolvedCfgPath)
+	cfg, resolvedCfgPath, err := loadRuntimeConfig(resolvedCfgPath, configFlagSet, *validateOnly, daemonCli != nil)
 	if err != nil {
-		if !configFlagSet && errors.Is(err, os.ErrNotExist) && !*validateOnly {
-			cfg = config.DefaultConfig()
-			resolvedCfgPath = ""
-		} else {
-			log.Fatalf("[geckoo] config error: %v", err)
-		}
+		log.Fatalf("[geckoo] config error: %v", err)
 	}
 
 	if *validateOnly {
 		fmt.Printf("Configuration %q is valid (%d target(s), local host enabled=%v).\n",
 			resolvedCfgPath, len(cfg.Targets), cfg.Host.IsEnabled())
 		return
-	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	var daemonCli *daemon.Client
-	if !*daemonMode && !*standalone && !*once {
-		if cli, cerr := daemon.Connect(ctx, *socketPath); cerr == nil {
-			daemonCli = cli
-		}
 	}
 
 	var store *storage.Store
@@ -186,6 +181,19 @@ func resolveDefaultConfigPath(localDefault, systemDefault string) string {
 		return systemDefault
 	}
 	return localDefault
+}
+
+func loadRuntimeConfig(resolvedCfgPath string, configFlagSet, validateOnly, daemonAttached bool) (config.Config, string, error) {
+	cfg, err := config.Load(resolvedCfgPath)
+	if err == nil {
+		return cfg, resolvedCfgPath, nil
+	}
+	if !configFlagSet && !validateOnly {
+		if errors.Is(err, os.ErrNotExist) || (daemonAttached && errors.Is(err, os.ErrPermission)) {
+			return config.DefaultConfig(), "", nil
+		}
+	}
+	return config.Config{}, "", err
 }
 
 func runDaemonStdout(ctx context.Context, cli *daemon.Client, jsonOut bool) {

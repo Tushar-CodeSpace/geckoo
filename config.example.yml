@@ -38,6 +38,8 @@ targets:
       port: 22
       user: "monitor"
       key_path: "~/.ssh/id_ed25519"
+      # Or authenticate with a password (remove/comment key_path if using password only):
+      # password: "${SSH_PASSWORD}"
       known_hosts_path: "~/.ssh/known_hosts"
       # insecure_ignore_host_key: false
       disk_mount: "/"

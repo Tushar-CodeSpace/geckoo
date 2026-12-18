@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -122,5 +123,49 @@ func TestValidateRejectsInvalidTargets(t *testing.T) {
 				t.Fatalf("expected validation error for %s, got nil", tc.name)
 			}
 		})
+	}
+}
+
+func TestPackagingConfigValid(t *testing.T) {
+	cfg, err := Load(filepath.Join("..", "..", "packaging", "etc", "config.yml"))
+	if err != nil {
+		t.Fatalf("expected packaging/etc/config.yml to load cleanly: %v", err)
+	}
+	if len(cfg.Targets) != 0 {
+		t.Fatalf("expected 0 active targets in packaging/etc/config.yml, got %d", len(cfg.Targets))
+	}
+}
+
+func TestLoadTargetsEmptyArrayHintAndPasswordSSH(t *testing.T) {
+	badYAML := `
+host:
+  enabled: true
+targets: []
+  - name: "node-2"
+    type: "ssh"
+    ssh:
+      host: "192.168.5.246"
+      user: "nido"
+      password: "secret"
+`
+	badFile := filepath.Join(t.TempDir(), "bad.yml")
+	if err := os.WriteFile(badFile, []byte(badYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(badFile); err == nil || !strings.Contains(err.Error(), `remove [] from "targets: []"`) {
+		t.Fatalf("expected targets: [] hint in error, got %v", err)
+	}
+
+	goodYAML := strings.Replace(badYAML, "targets: []", "targets:", 1)
+	goodFile := filepath.Join(t.TempDir(), "good.yml")
+	if err := os.WriteFile(goodFile, []byte(goodYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(goodFile)
+	if err != nil {
+		t.Fatalf("expected password-based SSH config to load: %v", err)
+	}
+	if len(cfg.Targets) != 1 || cfg.Targets[0].SSH.Password != "secret" {
+		t.Fatalf("unexpected parsed targets: %+v", cfg.Targets)
 	}
 }

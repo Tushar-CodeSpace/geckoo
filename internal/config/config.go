@@ -249,6 +249,9 @@ func Load(path string) (Config, error) {
 
 	var cfg Config
 	if err := yaml.Unmarshal([]byte(expanded), &cfg); err != nil {
+		if hasInlineEmptyTargets(expanded) {
+			return Config{}, fmt.Errorf("parse yaml: %w (hint: remove [] from \"targets: []\" when adding targets below it)", err)
+		}
 		return Config{}, fmt.Errorf("parse yaml: %w", err)
 	}
 
@@ -257,6 +260,16 @@ func Load(path string) (Config, error) {
 		return Config{}, fmt.Errorf("invalid config: %w", err)
 	}
 	return cfg, nil
+}
+
+func hasInlineEmptyTargets(raw string) bool {
+	for _, line := range strings.Split(raw, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "targets: []" || strings.HasPrefix(trimmed, "targets: [] ") || strings.HasPrefix(trimmed, "targets: []#") {
+			return true
+		}
+	}
+	return false
 }
 
 // expandEnvKeepUnknown replaces ${VAR} if VAR is set in the environment, leaving unset placeholders intact or empty safely.
