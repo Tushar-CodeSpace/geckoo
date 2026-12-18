@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/Tushar-CodeSpace/geckoo/internal/alert"
 	"github.com/Tushar-CodeSpace/geckoo/internal/collector"
 	"github.com/Tushar-CodeSpace/geckoo/internal/config"
+	"github.com/Tushar-CodeSpace/geckoo/internal/storage"
 
 	"github.com/Tushar-CodeSpace/rtx"
 	"github.com/Tushar-CodeSpace/rtx/term"
@@ -297,5 +299,48 @@ func TestRealtimeStreamingWithoutInterval(t *testing.T) {
 		return strings.Contains(view, "PAUSED")
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestMetricSamplesAndSeededHistory(t *testing.T) {
+	// Newest-first history entries
+	hist := []storage.CheckLog{
+		{LatencyMs: 20, Metrics: map[string]float64{"load_1m": 3.0, "mem_used_pct": 80.0}},
+		{LatencyMs: 10, Metrics: map[string]float64{"load_1m": 2.0, "mem_used_pct": 50.0}},
+		{LatencyMs: 30, Metrics: map[string]float64{"load_1m": 1.0, "mem_used_pct": 70.0}},
+	}
+
+	gotLoad := metricSamples(hist, "load_1m", 0, 10)
+	if !reflect.DeepEqual(gotLoad, []float64{1.0, 2.0, 3.0}) {
+		t.Fatalf("expected chronological load_1m [1 2 3], got %v", gotLoad)
+	}
+	gotMem := metricSamples(hist, "mem_used_pct", 0, 10)
+	if !reflect.DeepEqual(gotMem, []float64{70.0, 50.0, 80.0}) {
+		t.Fatalf("expected chronological mem_used_pct [70 50 80], got %v", gotMem)
+	}
+	gotMissing := metricSamples(hist, "temp_c", 44.5, 10)
+	if !reflect.DeepEqual(gotMissing, []float64{44.5}) {
+		t.Fatalf("expected fallback [44.5], got %v", gotMissing)
+	}
+
+	// Verify actSeedLoaded populates per-target history in newest-first order from oldest-first seeded stream.
+	state := dashboardState{
+		uptimes: make(map[string]float64),
+		history: make(map[string][]storage.CheckLog),
+	}
+	seeded := []collector.CheckResult{
+		{TargetName: "node-a", LatencyMs: 10, Metrics: map[string]float64{"load_1m": 1.0, "mem_used_pct": 90.0}},
+		{TargetName: "node-a", LatencyMs: 50, Metrics: map[string]float64{"load_1m": 2.0, "mem_used_pct": 30.0}},
+		{TargetName: "node-a", LatencyMs: 20, Metrics: map[string]float64{"load_1m": 3.0, "mem_used_pct": 60.0}},
+	}
+	state = dashboardReducer(state, actSeedLoaded{res: pollResult{seeded: seeded}})
+	if len(state.history["node-a"]) != 3 {
+		t.Fatalf("expected 3 seeded history entries, got %d", len(state.history["node-a"]))
+	}
+	if got := metricSamples(state.history["node-a"], "load_1m", 0, 10); !reflect.DeepEqual(got, []float64{1.0, 2.0, 3.0}) {
+		t.Fatalf("expected seeded load_1m [1 2 3], got %v", got)
+	}
+	if got := metricSamples(state.history["node-a"], "mem_used_pct", 0, 10); !reflect.DeepEqual(got, []float64{90.0, 30.0, 60.0}) {
+		t.Fatalf("expected seeded mem_used_pct [90 30 60], got %v", got)
 	}
 }

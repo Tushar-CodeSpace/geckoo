@@ -278,6 +278,28 @@ func dashboardReducer(s dashboardState, act dashAction) dashboardState {
 				s.history[k] = v
 			}
 		}
+		if len(a.res.seeded) > 0 {
+			nextHist := make(map[string][]storage.CheckLog, len(s.history)+len(a.res.seeded))
+			for k, v := range s.history {
+				nextHist[k] = v
+			}
+			seededTargets := make(map[string][]storage.CheckLog)
+			// a.res.seeded is oldest-first; iterate backwards to build newest-first rings (max 32).
+			for i := len(a.res.seeded) - 1; i >= 0; i-- {
+				r := a.res.seeded[i]
+				if len(s.history[r.TargetName]) > 0 {
+					continue
+				}
+				if len(seededTargets[r.TargetName]) >= 32 {
+					continue
+				}
+				seededTargets[r.TargetName] = append(seededTargets[r.TargetName], checkResultToLog(r))
+			}
+			for k, logs := range seededTargets {
+				nextHist[k] = logs
+			}
+			s.history = nextHist
+		}
 
 	case actTargetSample:
 		s.polling = false
@@ -314,18 +336,7 @@ func dashboardReducer(s dashboardState, act dashAction) dashboardState {
 			nextHist[k] = v
 		}
 		prevLogs := nextHist[a.res.TargetName]
-		entry := storage.CheckLog{
-			Timestamp:  a.res.Timestamp,
-			TargetName: a.res.TargetName,
-			TargetType: a.res.TargetType,
-			Endpoint:   a.res.Endpoint,
-			Status:     a.res.Status,
-			LatencyMs:  a.res.LatencyMs,
-			Summary:    a.res.Summary,
-			Error:      a.res.Error,
-			Metrics:    a.res.Metrics,
-			Details:    a.res.Details,
-		}
+		entry := checkResultToLog(a.res)
 		updatedLogs := make([]storage.CheckLog, 0, min(32, len(prevLogs)+1))
 		updatedLogs = append(updatedLogs, entry)
 		for i := 0; i < len(prevLogs) && len(updatedLogs) < 32; i++ {
@@ -2186,7 +2197,7 @@ func detailPane(c *rtx.C, p detailPaneProps) rtx.Node {
 	}
 
 	rows = append(rows,
-		rtx.Textf("  %-18s %-12s %-10s %s", "METRIC / KEY", "VALUE", "LATENCY", "SUMMARY").Bold().Fg(theme.Accent).Truncate(),
+		rtx.Textf("  %-18s %-12s %-10s %s", "METRIC / KEY", "VALUE", "LATENCY", "TREND").Bold().Fg(theme.Accent).Truncate(),
 	)
 
 	if len(sel.Metrics) > 0 {
@@ -2197,9 +2208,10 @@ func detailPane(c *rtx.C, p detailPaneProps) rtx.Node {
 		sort.Strings(keys)
 		for _, k := range keys {
 			valStr := formatMetricValue(k, sel.Metrics[k])
+			metricVals := metricSamples(hist, k, sel.Metrics[k], 20)
 			rows = append(rows, rtx.Box(rtx.BoxProps{Direction: rtx.Row},
 				rtx.Textf("  %-18s %-12s %-10s ", truncate(k, 18), valStr, fmt.Sprintf("%.1fms", sel.LatencyMs)).Fg(theme.Primary).NoWrap(),
-				ui.Sparkline(sparkVals, theme.Primary),
+				ui.Sparkline(metricVals, theme.Primary),
 			))
 		}
 	} else {
@@ -2655,6 +2667,46 @@ func latencySamples(hist []storage.CheckLog, width int) []float64 {
 		vals[i] = hist[n-1-i].LatencyMs
 	}
 	return vals
+}
+
+// metricSamples extracts up to width chronological samples for a specific metric key from newest-first history.
+func metricSamples(hist []storage.CheckLog, key string, fallback float64, width int) []float64 {
+	if width <= 0 {
+		return nil
+	}
+	rev := make([]float64, 0, min(width, len(hist)))
+	for _, entry := range hist {
+		v, ok := entry.Metrics[key]
+		if !ok {
+			continue
+		}
+		rev = append(rev, v)
+		if len(rev) >= width {
+			break
+		}
+	}
+	if len(rev) == 0 {
+		return []float64{fallback}
+	}
+	for i, j := 0, len(rev)-1; i < j; i, j = i+1, j-1 {
+		rev[i], rev[j] = rev[j], rev[i]
+	}
+	return rev
+}
+
+func checkResultToLog(r collector.CheckResult) storage.CheckLog {
+	return storage.CheckLog{
+		Timestamp:  r.Timestamp,
+		TargetName: r.TargetName,
+		TargetType: r.TargetType,
+		Endpoint:   r.Endpoint,
+		Status:     r.Status,
+		LatencyMs:  r.LatencyMs,
+		Summary:    r.Summary,
+		Error:      r.Error,
+		Metrics:    r.Metrics,
+		Details:    r.Details,
+	}
 }
 
 func latencyStats(vals []float64) (minV, avgV, maxV float64) {
